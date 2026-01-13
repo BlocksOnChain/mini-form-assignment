@@ -1,98 +1,268 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# Mini Form Submission System
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+A microservice architecture for handling form creation and submissions asynchronously using NestJS, RabbitMQ, and MongoDB.
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+## Architecture Overview
 
-## Description
-
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
-
-## Project setup
-
-```bash
-$ pnpm install
+```
+                                    ┌─────────────────────────────────────────┐
+                                    │           WORKERS (Background)          │
+                                    │                                         │
+┌─────────────────────┐            │  ┌─────────────────┐                    │
+│    API Gateway      │            │  │  Core Processor │                    │
+│    (Port 3000)      │            │  │   (Service B)   │                    │
+│                     │            │  │                 │                    │
+│  ┌───────────────┐  │            │  │ SubmissionQueue │                    │
+│  │ POST /forms   │  │  MongoDB   │  │ Consumer        │                    │
+│  │ GET  /forms   │──┼────────────│  │ Saves to DB     │                    │
+│  │ GET  /forms/:id│  │            │  │                 │                    │
+│  └───────────────┘  │            │  └────────┬────────┘                    │
+│                     │            │           │                             │
+│  ┌───────────────┐  │  RabbitMQ  │           ▼                             │
+│  │ POST /submit  │──┼────────────│  ┌─────────────────────────────────┐   │
+│  │ Returns 202   │  │            │  │      Side-Effect Workers        │   │
+│  └───────────────┘  │            │  │  ┌─────────────┐ ┌────────────┐ │   │
+│                     │            │  │  │Notification │ │ Analytics  │ │   │
+│  ┌───────────────┐  │            │  │  │   Worker    │ │   Worker   │ │   │
+│  │ Swagger /api  │  │            │  │  │ Email Logs  │ │ Count Stats│ │   │
+│  └───────────────┘  │            │  │  └─────────────┘ └────────────┘ │   │
+└─────────────────────┘            │  └─────────────────────────────────┘   │
+                                    └─────────────────────────────────────────┘
 ```
 
-## Compile and run the project
+## Services
+
+### 1. API Gateway (Port 3000)
+The single entry point for all HTTP requests.
+
+| Endpoint | Method | Description |
+|----------|--------|-------------|
+| `/api` | GET | Swagger UI Documentation |
+| `/forms` | POST | Create a new form |
+| `/forms` | GET | Get all forms |
+| `/forms/:formId` | GET | Get a specific form |
+| `/submit` | POST | Submit form response (async, returns 202) |
+
+### 2. Core Processor (Worker)
+- Listens to `SubmissionQueue`
+- Saves submission data to MongoDB
+- Triggers notification and analytics workers
+
+### 3. Side-Effect Workers
+- **NotificationWorker**: Listens to `NotificationQueue`, simulates email sending (1-2s delay)
+- **AnalyticsWorker**: Listens to `AnalyticsQueue`, tracks answer counts per form (in-memory)
+
+## Prerequisites
+
+- Node.js 18+
+- pnpm
+- Docker & Docker Compose
+
+## Quick Start
+
+### Option 1: Docker Compose (Recommended)
+
+Run everything with a single command:
 
 ```bash
-# development
-$ pnpm run start
-
-# watch mode
-$ pnpm run start:dev
-
-# production mode
-$ pnpm run start:prod
+docker-compose up -d --build
 ```
 
-## Run tests
+This starts:
+- RabbitMQ (ports 5672, 15672)
+- MongoDB (port 27017)
+- API Gateway (port 3000)
+- Core Processor
+- Notification Worker
+- Analytics Worker
+
+### Option 2: Local Development
+
+#### 1. Start Infrastructure Only
 
 ```bash
-# unit tests
-$ pnpm run test
-
-# e2e tests
-$ pnpm run test:e2e
-
-# test coverage
-$ pnpm run test:cov
+pnpm docker:infra
 ```
 
-## Deployment
+- RabbitMQ Management UI: http://localhost:15672 (admin/admin)
+- MongoDB: localhost:27017
 
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
-
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
+#### 2. Install Dependencies
 
 ```bash
-$ pnpm install -g @nestjs/mau
-$ mau deploy
+pnpm install
 ```
 
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
+#### 3. Run All Services
 
-## Resources
+```bash
+pnpm start:all
+```
 
-Check out a few resources that may come in handy when working with NestJS:
+Or run each service individually:
 
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
+```bash
+pnpm start:api-gateway          # HTTP API (port 3000)
+pnpm start:core-processor       # Submission processor
+pnpm start:notification-worker  # Email notifications
+pnpm start:analytics-worker     # Analytics tracking
+```
 
-## Support
+## API Documentation
 
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
+📖 **Swagger UI**: http://localhost:3000/api
 
-## Stay in touch
+## API Examples
 
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
+### 1. Create a Form
 
-## License
+```bash
+curl -X POST http://localhost:3000/forms \
+  -H "Content-Type: application/json" \
+  -d '{
+    "title": "Customer Satisfaction Survey",
+    "description": "Please share your feedback",
+    "createdBy": "admin-001",
+    "questions": [
+      {
+        "questionId": "q1",
+        "text": "How satisfied are you with our service?",
+        "type": "single-choice",
+        "options": ["Very Satisfied", "Satisfied", "Neutral", "Dissatisfied"],
+        "required": true
+      },
+      {
+        "questionId": "q2",
+        "text": "Rate your experience from 1-10",
+        "type": "number",
+        "required": true
+      },
+      {
+        "questionId": "q3",
+        "text": "Any additional comments?",
+        "type": "text",
+        "required": false
+      }
+    ]
+  }'
+```
 
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+**Response:**
+```json
+{
+  "status": "created",
+  "message": "Form created successfully",
+  "data": {
+    "formId": "550e8400-e29b-41d4-a716-446655440000",
+    "title": "Customer Satisfaction Survey",
+    "questionCount": 3,
+    "createdAt": "2026-01-11T10:30:00.000Z"
+  }
+}
+```
+
+### 2. Get All Forms
+
+```bash
+curl http://localhost:3000/forms
+```
+
+### 3. Submit a Form Response
+
+```bash
+curl -X POST http://localhost:3000/submit \
+  -H "Content-Type: application/json" \
+  -d '{
+    "userId": "user-123",
+    "formId": "YOUR_FORM_ID_HERE",
+    "answers": [
+      { "questionId": "q1", "value": "Very Satisfied" },
+      { "questionId": "q2", "value": 9 },
+      { "questionId": "q3", "value": "Great service!" }
+    ]
+  }'
+```
+
+**Response (202 Accepted):**
+```json
+{
+  "status": "accepted",
+  "message": "Form submission received and queued for processing",
+  "submissionId": "550e8400-e29b-41d4-a716-446655440000",
+  "timestamp": "2026-01-11T10:30:00.000Z"
+}
+```
+
+## Project Structure
+
+```
+mini-form-assignment/
+├── apps/
+│   ├── api-gateway/           # HTTP API Gateway (all endpoints)
+│   │   └── src/
+│   │       ├── form/          # Form CRUD endpoints
+│   │       └── submission/    # Form submission endpoint
+│   ├── core-processor/        # Queue consumer worker
+│   ├── notification-worker/   # Email notification worker
+│   └── analytics-worker/      # Analytics tracking worker
+├── libs/
+│   └── shared/                # Shared DTOs, schemas, constants
+│       └── src/
+│           ├── dto/           # Data Transfer Objects
+│           ├── schemas/       # MongoDB schemas
+│           └── constants/     # Queue names, URLs
+├── docker-compose.yml         # RabbitMQ & MongoDB
+├── nest-cli.json              # NestJS monorepo config
+└── package.json
+```
+
+## Environment Variables
+
+| Variable    | Default                                      | Description        |
+|-------------|----------------------------------------------|--------------------|
+| API_PORT    | 3000                                         | API Gateway port   |
+| RMQ_URL     | amqp://admin:admin@localhost:5672            | RabbitMQ URL       |
+| MONGODB_URI | mongodb://admin:admin@localhost:27017/formdb | MongoDB URL        |
+
+## Message Flow
+
+1. **Form Submission** → API Gateway receives POST `/submit`
+2. **Queue** → Message pushed to `SubmissionQueue`
+3. **Process** → Core Processor saves to MongoDB
+4. **Side Effects** → Triggers `NotificationQueue` and `AnalyticsQueue`
+5. **Workers** → Notification and Analytics workers process in parallel
+
+## Features
+
+- ✅ Single API Gateway for all HTTP endpoints
+- ✅ Swagger/OpenAPI documentation
+- ✅ Asynchronous processing with RabbitMQ
+- ✅ Data persistence with MongoDB
+- ✅ Manual message acknowledgment for reliability
+- ✅ Message requeuing on failure (no data loss)
+- ✅ Input validation with class-validator
+- ✅ Monorepo structure with shared libraries
+- ✅ Docker Compose for infrastructure
+
+## Scripts
+
+| Script | Description |
+|--------|-------------|
+| `pnpm docker:up` | Build and start everything (infra + apps) |
+| `pnpm docker:infra` | Start only RabbitMQ and MongoDB |
+| `pnpm docker:down` | Stop all containers |
+| `pnpm docker:logs` | View logs from all containers |
+| `pnpm docker:rebuild` | Rebuild and restart everything |
+| `pnpm start:all` | Run all NestJS services locally |
+| `pnpm build:all` | Build all services |
+
+## Docker Services
+
+| Container | Port | Description |
+|-----------|------|-------------|
+| api-gateway | 3000 | HTTP API + Swagger |
+| core-processor | - | Submission queue consumer |
+| notification-worker | - | Email notification worker |
+| analytics-worker | - | Analytics tracking worker |
+| rabbitmq | 5672, 15672 | Message broker + Management UI |
+| mongodb | 27017 | Database |
